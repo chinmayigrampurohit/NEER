@@ -20,6 +20,8 @@ const PORT = Number(process.env.PORT || 3000);
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+const ADMIN_TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET || "";
 const VALID_SEVERITIES = new Set(["Low", "Medium", "Critical"]);
 const VALID_STATUSES = new Set(["Submitted", "Verified", "In Progress", "Resolved"]);
 const VALID_OFFICER_REVIEWS = new Set([
@@ -523,6 +525,25 @@ async function analyzeWithGemini(imageBase64, mimeType, description, existingCom
   }
 }
 
+function makeAdminToken() {
+  const payload = Buffer.from(JSON.stringify({ expiresAt: Date.now() + 8 * 60 * 60 * 1000 })).toString("base64url");
+  const signature = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
+  return payload + "." + signature;
+}
+
+function isAdminRequest(req) {
+  if (!ADMIN_TOKEN_SECRET) return false;
+  const match = String(req.headers.authorization || "").match(/^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/);
+  if (!match) return false;
+  const expected = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(match[1]).digest();
+  const supplied = Buffer.from(match[2], "base64url");
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(match[1], "base64url").toString("utf8"));
+    return Number.isFinite(data.expiresAt) && data.expiresAt > Date.now();
+  } catch { return false; }
+}
+
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -796,6 +817,19 @@ const server = http.createServer(async (req, res) => {
 
   try {
     // API Routes
+    if (pathname === "/api/admin/login" && req.method === "POST") {
+      if (!ADMIN_PASSWORD || !ADMIN_TOKEN_SECRET) {
+        return sendJson(res, 503, { error: "Officer login is not configured." });
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const supplied = Buffer.from(String(body.password || ""));
+      const expected = Buffer.from(ADMIN_PASSWORD);
+      if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+        return sendJson(res, 401, { error: "Incorrect officer password." });
+      }
+      return sendJson(res, 200, { token: makeAdminToken() });
+    }
+
     if (pathname === "/api/health" && req.method === "GET") {
       const complaints = await readComplaints();
       return sendJson(res, 200, {
@@ -1008,6 +1042,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith("/api/complaints/") && req.method === "PATCH") {
+      if (!isAdminRequest(req)) return sendJson(res, 401, { error: "Officer authentication required." });
       const id = decodeURIComponent(pathname.slice("/api/complaints/".length)).trim().toUpperCase();
       const body = await readJsonBody(req);
       const complaints = await readComplaints();
@@ -1116,6 +1151,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/demo/seed" && req.method === "POST") {
+      if (!isAdminRequest(req)) return sendJson(res, 401, { error: "Officer authentication required." });
       const existing = await readComplaints();
       const existingIds = new Set(existing.map((c) => c.id));
       const demos = buildDemoRecords().filter((d) => !existingIds.has(d.id));
@@ -1125,6 +1161,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/demo/clear" && req.method === "DELETE") {
+      if (!isAdminRequest(req)) return sendJson(res, 401, { error: "Officer authentication required." });
       const existing = await readComplaints();
       const kept = existing.filter((c) => !c.isDemo);
       const removedIds = existing.filter((c) => c.isDemo).map((c) => c.id);
