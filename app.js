@@ -546,12 +546,12 @@
       throw new Error("Local file mode");
     }
     const res = await fetch(url, {
+      ...options,
       headers: {
         "Content-Type": "application/json",
         ...(officerSessionToken ? { Authorization: "Bearer " + officerSessionToken } : {}),
         ...(options.headers || {})
-      },
-      ...options
+      }
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
