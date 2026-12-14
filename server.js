@@ -182,10 +182,33 @@ async function writeComplaints(list) {
   if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
     throw new Error("Supabase configuration is missing.");
   }
+  if (!Array.isArray(list)) throw new Error("Invalid complaints list.");
+  if (list.length === 0) return;
 
-  // Replace the stored complaint list with the updated list.
-  const deleteResponse = await fetch(
-    `${SUPABASE_URL}/rest/v1/complaints?id=not.is.null`,
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/complaints?on_conflict=id`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_SECRET_KEY,
+      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: "resolution=merge-duplicates,return=minimal"
+    },
+    body: JSON.stringify(list.map((complaint) => ({ id: complaint.id, complaint })))
+  });
+
+  if (!response.ok) {
+    throw new Error(`Supabase write failed: ${response.status} ${await response.text()}`);
+  }
+}
+
+async function deleteComplaintsByIds(ids) {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+    throw new Error("Supabase configuration is missing.");
+  }
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  const filter = ids.map((id) => `"${String(id).replace(/[^A-Z0-9_-]/gi, "")}"`).join(",");
+  const response = await fetch(
+    `${SUPABASE_URL}/rest/v1/complaints?id=in.(${encodeURIComponent(filter)})`,
     {
       method: "DELETE",
       headers: {
@@ -194,30 +217,8 @@ async function writeComplaints(list) {
       }
     }
   );
-
-  if (!deleteResponse.ok) {
-    throw new Error(`Supabase delete failed: ${deleteResponse.status} ${await deleteResponse.text()}`);
-  }
-
-  if (list.length === 0) return;
-
-  const insertResponse = await fetch(`${SUPABASE_URL}/rest/v1/complaints`, {
-    method: "POST",
-    headers: {
-      apikey: SUPABASE_SECRET_KEY,
-      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(
-      list.map((complaint) => ({
-        id: complaint.id,
-        complaint
-      }))
-    )
-  });
-
-  if (!insertResponse.ok) {
-    throw new Error(`Supabase write failed: ${insertResponse.status} ${await insertResponse.text()}`);
+  if (!response.ok) {
+    throw new Error(`Supabase delete failed: ${response.status} ${await response.text()}`);
   }
 }
 
@@ -250,19 +251,79 @@ function generateTrackingId(existingList) {
   return candidate;
 }
 
-function savePhotoFromDataUrl(trackingId, photoDataUrl, suffix = "") {
-  if (!photoDataUrl || typeof photoDataUrl !== "string") return { photoUrl: null, photoHash: null };
+async function savePhotoFromDataUrl(trackingId, photoDataUrl, suffix = "") {
+  if (!photoDataUrl || typeof photoDataUrl !== "string") {
+    return { photoUrl: null, photoHash: null, photoStoragePath: null };
+  }
   const match = photoDataUrl.match(/^data:(image\/(png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
-  if (!match) return { photoUrl: null, photoHash: null };
+  if (!match) throw new Error("Unsupported image format. Use PNG, JPG, or WebP.");
+  const mimeType = match[1].toLowerCase();
   const ext = match[2].toLowerCase() === "jpeg" ? "jpg" : match[2].toLowerCase();
   const buffer = Buffer.from(match[3], "base64");
-  if (buffer.length > 6 * 1024 * 1024) {
-    throw new Error("Image exceeds 6MB limit.");
+  if (!buffer.length || buffer.length > 6 * 1024 * 1024) {
+    throw new Error("Image must be between 1 byte and 6MB.");
   }
   const photoHash = crypto.createHash("sha256").update(buffer).digest("hex");
   const safeName = `${trackingId.replace(/[^A-Z0-9-]/gi, "")}${suffix}.${ext}`;
-  fs.writeFileSync(path.join(UPLOADS_DIR, safeName), buffer);
-  return { photoUrl: `data/uploads/${safeName}`, photoHash };
+
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+    fs.writeFileSync(path.join(UPLOADS_DIR, safeName), buffer);
+    return { photoUrl: `data/uploads/${safeName}`, photoHash, photoStoragePath: null };
+  }
+
+  const photoStoragePath = `complaints/${safeName}`;
+  const encodedPath = photoStoragePath.split("/").map(encodeURIComponent).join("/");
+  const uploadResponse = await fetch(`${SUPABASE_URL}/storage/v1/object/photos/${encodedPath}`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_SECRET_KEY,
+      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+      "Content-Type": mimeType,
+      "x-upsert": "true"
+    },
+    body: buffer
+  });
+  if (!uploadResponse.ok) {
+    throw new Error(`Photo upload failed: ${uploadResponse.status} ${await uploadResponse.text()}`);
+  }
+  return { photoUrl: null, photoHash, photoStoragePath };
+}
+
+async function signPhotoUrl(photoStoragePath) {
+  if (!photoStoragePath || !SUPABASE_URL || !SUPABASE_SECRET_KEY) return null;
+  const encodedPath = photoStoragePath.split("/").map(encodeURIComponent).join("/");
+  const response = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/photos/${encodedPath}`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_SECRET_KEY,
+      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ expiresIn: 3600 })
+  });
+  if (!response.ok) {
+    console.error("Could not create signed photo URL:", response.status);
+    return null;
+  }
+  const data = await response.json();
+  const signed = data.signedURL || data.signedUrl;
+  if (!signed) return null;
+  return signed.startsWith("http")
+    ? signed
+    : `${SUPABASE_URL}/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`;
+}
+
+async function addSignedPhotoUrls(complaint) {
+  const result = { ...complaint };
+  if (result.photoStoragePath) result.photoUrl = await signPhotoUrl(result.photoStoragePath);
+  if (result.resolutionPhotoStoragePath) {
+    result.resolutionPhotoUrl = await signPhotoUrl(result.resolutionPhotoStoragePath);
+  }
+  return result;
+}
+
+async function addSignedPhotoUrlsToList(complaints) {
+  return Promise.all(complaints.map(addSignedPhotoUrls));
 }
 
 function areComplaintsNearbyOrSameSpot(a, b) {
@@ -819,8 +880,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/complaints" && req.method === "GET") {
-      const complaints = readComplaints().sort((a, b) => b.createdAt - a.createdAt);
-      return sendJson(res, 200, { complaints });
+      const complaints = (await readComplaints()).sort((a, b) => b.createdAt - a.createdAt);
+      return sendJson(res, 200, { complaints: await addSignedPhotoUrlsToList(complaints) });
     }
 
     if (pathname.startsWith("/api/complaints/") && req.method === "GET") {
@@ -830,7 +891,7 @@ const server = http.createServer(async (req, res) => {
       if (!found) {
         return sendJson(res, 404, { error: "Complaint not found." });
       }
-      return sendJson(res, 200, { complaint: found });
+      return sendJson(res, 200, { complaint: await addSignedPhotoUrls(found) });
     }
 
     if (pathname === "/api/complaints" && req.method === "POST") {
@@ -874,10 +935,12 @@ const server = http.createServer(async (req, res) => {
 
       let photoUrl = null;
       let photoHash = null;
+      let photoStoragePath = null;
       if (body.photoDataUrl) {
         const savedPhoto = await savePhotoFromDataUrl(trackingId, body.photoDataUrl);
         photoUrl = savedPhoto.photoUrl;
         photoHash = savedPhoto.photoHash;
+        photoStoragePath = savedPhoto.photoStoragePath;
       }
 
       const aiVerification =
@@ -910,7 +973,9 @@ const server = http.createServer(async (req, res) => {
         detectedAddress,
         photoUrl,
         photoHash,
+        photoStoragePath,
         resolutionPhotoUrl: null,
+        resolutionPhotoStoragePath: null,
         resolvedAt: null,
         aiVerification,
         reporterKey: reporterKey || trackingId,
@@ -934,8 +999,8 @@ const server = http.createServer(async (req, res) => {
       };
 
       const updated = [newComplaint, ...complaints];
-      await await writeComplaints(updated);
-      return sendJson(res, 201, { complaint: newComplaint });
+      await writeComplaints(updated);
+      return sendJson(res, 201, { complaint: await addSignedPhotoUrls(newComplaint) });
     }
 
     if (pathname.startsWith("/api/complaints/") && req.method === "PATCH") {
@@ -956,8 +1021,9 @@ const server = http.createServer(async (req, res) => {
           body.resolutionPhotoDataUrl,
           "-resolved"
         );
-        if (savedResPhoto.photoUrl) {
-          target.resolutionPhotoUrl = `${savedResPhoto.photoUrl}?v=${now}`;
+        if (savedResPhoto.photoUrl || savedResPhoto.photoStoragePath) {
+          target.resolutionPhotoUrl = savedResPhoto.photoUrl ? `${savedResPhoto.photoUrl}?v=${now}` : null;
+          target.resolutionPhotoStoragePath = savedResPhoto.photoStoragePath || null;
           historyNotes.push({
             status: target.status,
             timestamp: now,
@@ -1041,8 +1107,8 @@ const server = http.createServer(async (req, res) => {
         target.history.push(...historyNotes);
       }
 
-      writeComplaints(complaints);
-      return sendJson(res, 200, { complaint: target });
+      await writeComplaints(complaints);
+      return sendJson(res, 200, { complaint: await addSignedPhotoUrls(target) });
     }
 
     if (pathname === "/api/demo/seed" && req.method === "POST") {
@@ -1050,15 +1116,16 @@ const server = http.createServer(async (req, res) => {
       const existingIds = new Set(existing.map((c) => c.id));
       const demos = buildDemoRecords().filter((d) => !existingIds.has(d.id));
       const updated = [...existing, ...demos];
-      await await writeComplaints(updated);
+      await writeComplaints(updated);
       return sendJson(res, 200, { added: demos.length, complaints: updated });
     }
 
     if (pathname === "/api/demo/clear" && req.method === "DELETE") {
       const existing = await readComplaints();
       const kept = existing.filter((c) => !c.isDemo);
-      writeComplaints(kept);
-      return sendJson(res, 200, { complaints: kept });
+      const removedIds = existing.filter((c) => c.isDemo).map((c) => c.id);
+      await deleteComplaintsByIds(removedIds);
+      return sendJson(res, 200, { complaints: await addSignedPhotoUrlsToList(kept) });
     }
 
     // Serve uploaded images safely (supports both /uploads/... and /data/uploads/...)
