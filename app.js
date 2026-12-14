@@ -4,7 +4,7 @@
   const LANG_STORAGE_KEY = "neer_language";
   const LOCAL_REPORTS_KEY = "neer_bengaluru_complaints_v3";
   const REPORTER_TOKEN_KEY = "neer_citizen_device_token";
-  const OFFICER_DEMO_PASSWORD = "1234";
+  let officerSessionToken = "";
   const BENGALURU_CENTER = [12.9716, 77.5946];
   const STATUS_ORDER = ["Submitted", "Verified", "In Progress", "Resolved"];
   const RECURRING_WARNING_TEXT =
