@@ -546,7 +546,11 @@
       throw new Error("Local file mode");
     }
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      headers: {
+        "Content-Type": "application/json",
+        ...(officerSessionToken ? { Authorization: "Bearer " + officerSessionToken } : {}),
+        ...(options.headers || {})
+      },
       ...options
     });
     const data = await res.json().catch(() => ({}));
@@ -2280,14 +2284,20 @@
     });
 
     // Officer Auth
-    officerLoginForm.addEventListener("submit", (e) => {
+    officerLoginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (officerPasswordInput.value === OFFICER_DEMO_PASSWORD) {
+      loginError.textContent = "";
+      try {
+        const result = await apiFetch("/api/admin/login", {
+          method: "POST",
+          body: JSON.stringify({ password: officerPasswordInput.value })
+        });
+        officerSessionToken = result.token || "";
+        if (!officerSessionToken) throw new Error("Officer login could not start.");
         isOfficerAuthenticated = true;
-        loginError.textContent = "";
         renderOfficerGate();
-      } else {
-        loginError.textContent = "Incorrect password. Please try again.";
+      } catch (err) {
+        loginError.textContent = err.message || "Unable to sign in.";
         officerPasswordInput.focus();
         officerPasswordInput.select();
       }
@@ -2300,6 +2310,7 @@
     });
     logoutBtn.addEventListener("click", () => {
       isOfficerAuthenticated = false;
+      officerSessionToken = "";
       renderOfficerGate();
     });
 
