@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neer – Every Drop Deserves a Safe Way Home | Bengaluru</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Navigation Bar -->
+  <header class="navbar">
+    <div class="navbar-inner container">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="32" height="32" rx="9" fill="url(#neer-grad)" />
+            <path d="M16 6.5C16 6.5 9.5 14.2 9.5 18.8C9.5 22.5 12.4 25.5 16 25.5C19.6 25.5 22.5 22.5 22.5 18.8C22.5 14.2 16 6.5 16 6.5Z" fill="white" fill-opacity="0.95"/>
+            <path d="M13 19.2C13 20.8 14.2 22 15.8 22" stroke="#0D9488" stroke-width="1.8" stroke-linecap="round"/>
+            <defs>
+              <linearGradient id="neer-grad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0D9488" />
+                <stop offset="1" stop-color="#0F766E" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <span class="brand-title">Neer</span>
+            <span class="city-badge">Bengaluru</span>
+          </div>
+          <p class="brand-subtitle" data-i18n="brandSubtitle">Every drop deserves a safe way home</p>
+        </div>
+      </div>
+
+      <div class="nav-right-controls">
+        <!-- Citizen Portal Language Switcher -->
+        <div id="language-switcher-wrap" class="lang-switcher" aria-label="Language Selector">
+          <label for="language-select" class="sr-only" data-i18n="langLabel">Language</label>
+          <select id="language-select" class="lang-select" aria-label="Select Language">
+            <option value="en">English</option>
+            <option value="kn">ಕನ್ನಡ</option>
+            <option value="hi">हिन्दी</option>
+          </select>
+        </div>
+
+        <nav class="role-switcher" aria-label="Portal View Switcher">
+          <button
+            type="button"
+            id="nav-citizen-btn"
+            class="role-btn active"
+            data-view="citizen"
+            data-i18n="navCitizen"
+            aria-pressed="true"
+          >
+            Citizen Portal
+          </button>
+          <button
+            type="button"
+            id="nav-officer-btn"
+            class="role-btn"
+            data-view="officer"
+            data-i18n="navOfficer"
+            aria-pressed="false"
+          >
+            BBMP Officer View (Demo)
+          </button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-content container">
+    <!-- CITIZEN PORTAL VIEW -->
+    <section id="citizen-view" class="view-section active" aria-labelledby="citizen-heading">
+      <div class="citizen-layout">
+        <div class="citizen-intro">
+          <span class="pill-tag" data-i18n="citizenBadge">Bengaluru Civic-Tech Platform</span>
+          <h1 id="citizen-heading" data-i18n="citizenHeading">Report a Blocked Drain in Bengaluru</h1>
+          <p class="intro-copy" data-i18n="citizenIntro">
+            Help keep Bengaluru's storm drains clear and flood-free. Capture GPS location, verify your photo with Gemini AI, and track resolution in real time.
+          </p>
+        </div>
+
+        <!-- Citizen Sub-Navigation Tabs -->
+        <div class="citizen-tabs" role="tablist" aria-label="Citizen Portal Sections">
+          <button
+            type="button"
+            id="tab-report-btn"
+            class="citizen-tab-btn active"
+            role="tab"
+            aria-selected="true"
+            data-citizen-tab="report"
+            data-i18n="tabReport"
+          >
+            Report Drain
+          </button>
+          <button
+            type="button"
+            id="tab-track-btn"
+            class="citizen-tab-btn"
+            role="tab"
+            aria-selected="false"
+            data-citizen-tab="track"
+            data-i18n="tabTrack"
+          >
+            Track My Complaint
+          </button>
+          <button
+            type="button"
+            id="tab-map-btn"
+            class="citizen-tab-btn"
+            role="tab"
+            aria-selected="false"
+            data-citizen-tab="map"
+            data-i18n="tabMap"
+          >
+            Bengaluru Drainage Map
+          </button>
+        </div>
+
+        <!-- TAB 1: REPORT A BLOCKED DRAIN -->
+        <div id="citizen-panel-report" class="citizen-panel active">
+          <!-- Confirmation Banner (hidden until submit) -->
+          <div id="confirmation-banner" class="confirmation-banner hidden" role="status" aria-live="polite">
+            <div class="confirmation-content">
+              <div class="confirmation-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              </div>
+              <div>
+                <h2 data-i18n="confirmTitle">Drain Alert Submitted</h2>
+                <p>
+                  <span data-i18n="confirmBody">Your report has been logged for Bengaluru drainage monitoring. Tracking ID:</span>
+                  <strong id="confirmed-tracking-id" class="tracking-code"></strong>
+                </p>
+                <p id="repeat-watch-banner-note" class="repeat-note hidden"></p>
+              </div>
+            </div>
+            <div class="confirmation-actions">
+              <button type="button" id="track-submitted-btn" class="btn btn-primary" data-i18n="btnTrackThis">
+                Track This Complaint
+              </button>
+              <button type="button" id="view-in-dashboard-btn" class="btn btn-outline-slate" data-i18n="btnViewDashboard">
+                View in BBMP Dashboard &rarr;
+              </button>
+              <button type="button" id="submit-another-btn" class="btn btn-ghost" data-i18n="btnSubmitAnother">
+                Submit Another Report
+              </button>
+            </div>
+          </div>
+
+          <!-- Complaint Form Card -->
+          <form id="complaint-form" class="card form-card" novalidate>
+            <!-- Automatic GPS Location Box -->
+            <div class="gps-box">
+              <div class="gps-box-header">
+                <div>
+                  <span class="gps-box-title" data-i18n="gpsSectionTitle">Location &amp; Ward Detection</span>
+                  <p class="gps-box-hint" data-i18n="gpsPermissionHint">
+                    Click the button to detect your GPS coordinates. You can edit the address manually anytime.
+                  </p>
+                </div>
+                <button type="button" id="use-gps-btn" class="btn btn-outline-teal">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3m10-10h-3M5 12H2m16.364 0a6.364 6.364 0 11-12.728 0 6.364 6.364 0 0112.728 0z" />
+                  </svg>
+                  <span data-i18n="btnUseLocation">Use My Current Location</span>
+                </button>
+              </div>
+              <div id="gps-status-msg" class="gps-status hidden" role="status" aria-live="polite"></div>
+              <div id="gps-preview-wrap" class="gps-preview-wrap hidden">
+                <div id="gps-preview-map" class="gps-preview-map"></div>
+                <div id="gps-detected-address" class="gps-detected-address"></div>
+              </div>
+            </div>
+
+            <!-- Searchable 225-Ward Selector + Landmark -->
+            <div class="form-group">
+              <label for="ward-search-input" class="form-label" data-i18n="labelWardSearch">
+                Search Bengaluru Ward / Locality
+              </label>
+              <div class="ward-search-row">
+                <input
+                  type="search"
+                  id="ward-search-input"
+                  class="form-control"
+                  data-i18n-placeholder="placeholderWardSearch"
+                  placeholder="Type ward number, ward name, or locality (e.g. Indiranagar, 145, Silk Board)..."
+                />
+                <span id="ward-match-count" class="ward-match-count">225 of 225 official BBMP wards</span>
+              </div>
+            </div>
+
+            <div class="form-grid">
+              <!-- A. Official Bengaluru Ward Dropdown -->
+              <div class="form-group">
+                <label for="ward-select" class="form-label">
+                  <span data-i18n="labelWardSelect">Ward / Locality</span> <span class="required">*</span>
+                </label>
+                <select id="ward-select" name="ward" class="form-control" required>
+                  <option value="" disabled selected data-i18n="optionSelectWard">
+                    Select an official Bengaluru ward
+                  </option>
+                </select>
+                <p class="field-error" id="ward-error"></p>
+              </div>
+
+              <!-- B. Exact Landmark / Street -->
+              <div class="form-group">
+                <label for="landmark-input" class="form-label">
+                  <span data-i18n="labelLandmark">Exact Landmark / Street</span> <span class="required">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="landmark-input"
+                  name="landmark"
+                  class="form-control"
+                  data-i18n-placeholder="placeholderLandmark"
+                  placeholder="Near Vijayanagar Metro Station"
+                  maxlength="160"
+                  required
+                />
+                <p class="field-error" id="landmark-error"></p>
+              </div>
+            </div>
+
+            <!-- C. Severity Level Selector -->
+            <div class="form-group">
+              <span class="form-label">
+                <span data-i18n="labelSeverity">Severity Level</span> <span class="required">*</span>
+              </span>
+              <div class="severity-pills" role="radiogroup" aria-label="Severity Level">
+                <label class="severity-pill severity-pill-low">
+                  <input type="radio" name="severity" value="Low" />
+                  <span class="severity-pill-content">
+                    <span class="severity-dot dot-low"></span>
+                    <span>
+                      <strong data-i18n="sevLowTitle">Low</strong> – <span data-i18n="sevLowDesc">Slow Drainage</span>
+                    </span>
+                  </span>
+                </label>
+
+                <label class="severity-pill severity-pill-medium">
+                  <input type="radio" name="severity" value="Medium" />
+                  <span class="severity-pill-content">
+                    <span class="severity-dot dot-medium"></span>
+                    <span>
+                      <strong data-i18n="sevMediumTitle">Medium</strong> – <span data-i18n="sevMediumDesc">Partially Blocked</span>
+                    </span>
+                  </span>
+                </label>
+
+                <label class="severity-pill severity-pill-critical">
+                  <input type="radio" name="severity" value="Critical" />
+                  <span class="severity-pill-content">
+                    <span class="severity-dot dot-critical"></span>
+                    <span>
+                      <strong data-i18n="sevCriticalTitle">Critical</strong> – <span data-i18n="sevCriticalDesc">Overflowing / Flood Risk</span>
+                    </span>
+                  </span>
+                </label>
+              </div>
+              <p class="field-error" id="severity-error"></p>
+            </div>
+
+            <!-- D. Issue Description -->
+            <div class="form-group">
+              <label for="description-input" class="form-label">
+                <span data-i18n="labelDescription">Issue Description</span> <span class="required">*</span>
+              </label>
+              <textarea
+                id="description-input"
+                name="description"
+                class="form-control textarea-control"
+                rows="4"
+                data-i18n-placeholder="placeholderDescription"
+                placeholder="Describe the blockage, water accumulation, or debris around the drain..."
+                maxlength="500"
+                required
+              ></textarea>
+              <p class="field-error" id="description-error"></p>
+            </div>
+
+            <!-- E. Photo Upload + Live Camera Capture + Gemini Vision Verification -->
+            <div class="form-group">
+              <label class="form-label">
+                <span data-i18n="labelPhoto">Photo Evidence</span>
+                <span class="optional-tag" data-i18n="optionalTag">(Optional)</span>
+              </label>
+
+              <div class="photo-mode-buttons">
+                <button type="button" id="upload-photo-trigger-btn" class="btn btn-outline-slate">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                  </svg>
+                  <span data-i18n="btnUploadPhoto">Upload Existing Photo</span>
+                </button>
+                <button type="button" id="capture-camera-btn" class="btn btn-outline-teal">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z" />
+                  </svg>
+                  <span data-i18n="btnCapturePhoto">Capture Live Photo</span>
+                </button>
+              </div>
+              <p class="upload-subhint" data-i18n="uploadHint">
+                PNG, JPG or WEBP — analyzed by Gemini Vision when configured
+              </p>
+
+              <input
+                type="file"
+                id="photo-input"
+                name="photo"
+                accept="image/*"
+                class="hidden"
+              />
+
+              <!-- Live Camera Capture Panel -->
+              <div id="camera-panel" class="camera-panel hidden">
+                <div class="camera-panel-header">
+                  <strong data-i18n="cameraTitle">Live Camera Capture</strong>
+                  <button type="button" id="cancel-camera-btn" class="btn btn-sm btn-ghost" data-i18n="btnCancelCamera">
+                    Close Camera
+                  </button>
+                </div>
+                <div id="camera-live-stage">
+                  <video id="camera-video" autoplay playsinline muted></video>
+                  <div class="camera-controls">
+                    <button type="button" id="snap-photo-btn" class="btn btn-primary" data-i18n="btnSnapPhoto">
+                      Capture Photo
+                    </button>
+                  </div>
+                </div>
+                <div id="camera-captured-stage" class="hidden">
+                  <img id="camera-captured-img" src="" alt="Captured drain photo preview" />
+                  <div class="camera-controls">
+                    <button type="button" id="retake-photo-btn" class="btn btn-ghost" data-i18n="btnRetakePhoto">
+                      Retake
+                    </button>
+                    <button type="button" id="accept-photo-btn" class="btn btn-primary" data-i18n="btnAcceptPhoto">
+                      Use This Photo
+                    </button>
+                  </div>
+                </div>
+                <canvas id="camera-canvas" class="hidden"></canvas>
+              </div>
+
+              <!-- Selected / Accepted Photo Preview -->
+              <div id="photo-preview-container" class="photo-preview-container hidden">
+                <img id="photo-preview-img" src="" alt="Uploaded drain photo preview" />
+                <div class="photo-preview-meta">
+                  <span id="photo-file-name" class="photo-file-name">Selected image</span>
+                  <button type="button" id="remove-photo-btn" class="btn btn-sm btn-outline-danger" data-i18n="btnRemovePhoto">
+                    Remove Photo
+                  </button>
+                </div>
+              </div>
+
+              <!-- Gemini AI Verification Box -->
+              <div id="ai-verification-box" class="ai-box hidden" role="status" aria-live="polite">
+                <div id="ai-verification-badge" class="ai-badge"></div>
+                <p id="ai-verification-reason" class="ai-reason"></p>
+                <p class="ai-disclaimer" data-i18n="aiNote">
+                  AI check is advisory only. Final confirmation is performed by a BBMP officer.
+                </p>
+              </div>
+
+              <p class="field-error" id="photo-error"></p>
+            </div>
+
+            <div class="form-footer">
+              <button type="submit" id="submit-alert-btn" class="btn btn-primary btn-lg" data-i18n="btnSubmitAlert">
+                Submit Drain Alert
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- TAB 2: TRACK MY COMPLAINT -->
+        <div id="citizen-panel-track" class="citizen-panel hidden">
+          <div class="card track-card">
+            <h2 data-i18n="trackHeading">Track My Complaint</h2>
+            <p class="track-intro" data-i18n="trackIntro">
+              Enter your Tracking ID to check live verification, crew dispatch, and resolution progress without logging in.
+            </p>
+
+            <form id="track-form" class="track-search-form" novalidate>
+              <div class="track-input-group">
+                <label for="track-id-input" class="sr-only" data-i18n="labelTrackingId">Tracking ID</label>
+                <input
+                  type="text"
+                  id="track-id-input"
+                  class="form-control"
+                  data-i18n-placeholder="placeholderTrackingId"
+                  placeholder="e.g. NEER-BLR-1001"
+                  autocomplete="off"
+                  required
+                />
+                <button type="submit" id="track-submit-btn" class="btn btn-primary" data-i18n="btnTrack">
+                  Track Complaint
+                </button>
+              </div>
+              <p id="track-error" class="field-error" role="alert"></p>
+            </form>
+
+            <!-- Tracked Complaint Details -->
+            <div id="track-result" class="track-result hidden">
+              <div class="track-result-top">
+                <div>
+                  <span class="tracking-code" id="track-res-id"></span>
+                  <span class="track-sync-pill" data-i18n="trackAutoSync">Live synced with BBMP Officer updates</span>
+                </div>
+                <span id="track-res-status-badge" class="status-badge"></span>
+              </div>
+
+              <!-- 4-Step Visual Progress Tracker -->
+              <div class="progress-stepper" id="track-stepper" aria-label="Complaint Progress">
+                <div class="step-item" data-step="Submitted">
+                  <div class="step-circle">1</div>
+                  <div class="step-label" data-i18n="trackStatusSubmitted">Submitted</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-item" data-step="Verified">
+                  <div class="step-circle">2</div>
+                  <div class="step-label" data-i18n="trackStatusVerified">Verified</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-item" data-step="In Progress">
+                  <div class="step-circle">3</div>
+                  <div class="step-label" data-i18n="trackStatusInProgress">In Progress</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-item" data-step="Resolved">
+                  <div class="step-circle">4</div>
+                  <div class="step-label" data-i18n="trackStatusResolved">Resolved</div>
+                </div>
+              </div>
+
+              <div class="track-details-grid">
+                <div class="track-detail-item">
+                  <span class="track-detail-label" data-i18n="trackFieldWard">Reported Ward</span>
+                  <strong id="track-res-ward"></strong>
+                </div>
+                <div class="track-detail-item">
+                  <span class="track-detail-label" data-i18n="trackFieldLocation">Exact Location / Landmark</span>
+                  <strong id="track-res-landmark"></strong>
+                </div>
+                <div class="track-detail-item">
+                  <span class="track-detail-label" data-i18n="trackFieldPriority">Priority Level</span>
+                  <span id="track-res-priority"></span>
+                </div>
+                <div class="track-detail-item">
+                  <span class="track-detail-label" data-i18n="trackFieldDate">Submitted Date</span>
+                  <strong id="track-res-date"></strong>
+                </div>
+                <div class="track-detail-item">
+                  <span class="track-detail-label" data-i18n="trackFieldGps">GPS Coordinates</span>
+                  <strong id="track-res-gps"></strong>
+                </div>
+                <div class="track-detail-item">
+                  <span class="track-detail-label" data-i18n="trackFieldOfficerVerify">Officer Verification</span>
+                  <strong id="track-res-officer-verify"></strong>
+                </div>
+              </div>
+
+              <div class="track-desc-block">
+                <span class="track-detail-label" data-i18n="trackFieldDesc">Issue Description</span>
+                <p id="track-res-desc"></p>
+              </div>
+
+              <div id="track-res-ai-block" class="track-desc-block hidden">
+                <span class="track-detail-label" data-i18n="trackFieldAiCheck">Gemini AI Check</span>
+                <p id="track-res-ai"></p>
+              </div>
+
+              <div id="track-res-photo-block" class="track-photo-block hidden">
+                <span class="track-detail-label" data-i18n="trackFieldPhoto">Uploaded Photograph</span>
+                <img id="track-res-photo" src="" alt="Submitted complaint photo" />
+              </div>
+
+              <div class="track-timeline-block">
+                <span class="track-detail-label" data-i18n="trackFieldTimeline">Status Timeline</span>
+                <ul id="track-res-timeline" class="timeline-list"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: INTERACTIVE BENGALURU DRAINAGE MAP (CITIZEN VIEW) -->
+        <div id="citizen-panel-map" class="citizen-panel hidden">
+          <div class="card map-section-card">
+            <div class="map-section-header">
+              <div>
+                <h2 data-i18n="mapHeading">Interactive Bengaluru Drainage Map</h2>
+                <p class="map-intro" data-i18n="mapIntro">
+                  Live view of reported drainage incidents plotted at their actual GPS coordinates.
+                </p>
+              </div>
+              <div class="map-stat-pills">
+                <span class="map-count-pill pill-critical">
+                  <span id="citizen-map-critical-count">0</span> <span data-i18n="mapCountCritical">Critical</span>
+                </span>
+                <span class="map-count-pill pill-progress">
+                  <span id="citizen-map-progress-count">0</span> <span data-i18n="mapCountProgress">In Progress</span>
+                </span>
+                <span class="map-count-pill pill-resolved">
+                  <span id="citizen-map-resolved-count">0</span> <span data-i18n="mapCountResolved">Resolved</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="map-filter-row">
+              <div class="map-filter-item">
+                <label for="citizen-map-status" data-i18n="mapFilterStatus">Status</label>
+                <select id="citizen-map-status" class="form-control">
+                  <option value="all" data-i18n="mapFilterAll">All</option>
+                  <option value="Submitted" data-i18n="trackStatusSubmitted">Submitted</option>
+                  <option value="Verified" data-i18n="trackStatusVerified">Verified</option>
+                  <option value="In Progress" data-i18n="trackStatusInProgress">In Progress</option>
+                  <option value="Resolved" data-i18n="trackStatusResolved">Resolved</option>
+                </select>
+              </div>
+              <div class="map-filter-item">
+                <label for="citizen-map-ward" data-i18n="mapFilterWard">Ward</label>
+                <select id="citizen-map-ward" class="form-control">
+                  <option value="all" data-i18n="mapFilterAll">All</option>
+                </select>
+              </div>
+              <div class="map-filter-item">
+                <label for="citizen-map-priority" data-i18n="mapFilterPriority">Priority</label>
+                <select id="citizen-map-priority" class="form-control">
+                  <option value="all" data-i18n="mapFilterAll">All</option>
+                  <option value="Critical">Critical</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </div>
+              <button type="button" id="citizen-map-reset" class="btn btn-ghost" data-i18n="mapBtnReset">
+                Reset Map Filters
+              </button>
+            </div>
+
+            <div class="map-legend">
+              <span class="legend-item"><span class="legend-dot dot-red"></span> <span data-i18n="mapLegendCritical">Critical / Flood Risk</span></span>
+              <span class="legend-item"><span class="legend-dot dot-yellow"></span> <span data-i18n="mapLegendProgress">In Progress</span></span>
+              <span class="legend-item"><span class="legend-dot dot-green"></span> <span data-i18n="mapLegendResolved">Resolved</span></span>
+              <span class="legend-item"><span class="legend-dot dot-blue"></span> <span data-i18n="mapLegendOther">Low / Medium Open</span></span>
+            </div>
+
+            <div id="citizen-leaflet-map" class="leaflet-map-container"></div>
+
+            <div class="no-gps-panel">
+              <h3 data-i18n="mapNoGpsTitle">Complaints Without GPS Coordinates (Location Unavailable)</h3>
+              <div id="citizen-no-gps-list" class="no-gps-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BBMP OFFICER VIEW -->
+    <section id="officer-view" class="view-section hidden" aria-label="BBMP Officer View">
+      <!-- Locked Login Screen -->
+      <div id="officer-login-screen" class="login-wrapper">
+        <div class="card login-card">
+          <div class="login-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+            </svg>
+          </div>
+          <span class="demo-lock-badge">Demo Access Gate</span>
+          <h1 class="login-title">BBMP Officer Login</h1>
+          <p class="login-subtitle">
+            Enter the demonstration passcode to access the Bengaluru drainage incident dashboard.
+          </p>
+
+          <form id="officer-login-form" novalidate>
+            <div class="form-group">
+              <label for="officer-password-input" class="form-label">Password</label>
+              <div class="password-input-group">
+                <input
+                  type="password"
+                  id="officer-password-input"
+                  class="form-control"
+                  placeholder="Enter demo password"
+                  autocomplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  id="toggle-password-btn"
+                  class="password-toggle-btn"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >
+                  Show
+                </button>
+              </div>
+              <p id="login-error" class="field-error" role="alert"></p>
+            </div>
+
+            <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">
+              Login to Dashboard
+            </button>
+          </form>
+
+          <p class="login-disclaimer">
+            Note: This is a demonstration-level password lock for prototype preview only, not an official government authentication system.
+          </p>
+        </div>
+      </div>
+
+      <!-- Unlocked Officer Dashboard -->
+      <div id="officer-dashboard" class="dashboard-wrapper hidden">
+        <div class="dashboard-header">
+          <div>
+            <span class="pill-tag">Bengaluru Drainage Operations (Demo)</span>
+            <h1>BBMP Officer Dashboard</h1>
+            <p class="dashboard-subtitle">
+              Monitor citizen-submitted drainage alerts, verify Gemini-flagged photographs, inspect the live Bengaluru map, and update resolution stages.
+            </p>
+          </div>
+          <div class="dashboard-header-actions">
+            <span id="gemini-server-status" class="server-status-pill">Gemini AI: Checking...</span>
+            <button type="button" id="load-demo-btn" class="btn btn-ghost btn-sm">Load Demo Data</button>
+            <button type="button" id="clear-demo-btn" class="btn btn-ghost btn-sm hidden">Clear Demo Data</button>
+            <button type="button" id="logout-btn" class="btn btn-outline-slate">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
+              </svg>
+              Logout
+            </button>
+          </div>
+        </div>
+
+        <!-- A. Dashboard Statistics -->
+        <div class="stats-grid" aria-label="Live Report Statistics">
+          <div class="card stat-card stat-total">
+            <div class="stat-label">Total Reports</div>
+            <div class="stat-value" id="stat-total">0</div>
+            <div class="stat-hint">All logged Bengaluru alerts</div>
+          </div>
+
+          <div class="card stat-card stat-critical">
+            <div class="stat-label">Critical Alerts</div>
+            <div class="stat-value" id="stat-critical">0</div>
+            <div class="stat-hint">Unresolved critical incidents</div>
+          </div>
+
+          <div class="card stat-card stat-progress">
+            <div class="stat-label">In Progress</div>
+            <div class="stat-value" id="stat-progress">0</div>
+            <div class="stat-hint">Crew dispatched on site</div>
+          </div>
+
+          <div class="card stat-card stat-resolved">
+            <div class="stat-label">Resolved</div>
+            <div class="stat-value" id="stat-resolved">0</div>
+            <div class="stat-hint">Cleared &amp; verified</div>
+          </div>
+        </div>
+
+        <!-- Officer Interactive Bengaluru Map -->
+        <div class="card map-section-card officer-map-card">
+          <div class="map-section-header">
+            <div>
+              <h2>Bengaluru Drainage Operations Map</h2>
+              <p class="map-intro">Click any marker to view summary details or jump directly to the complaint card below.</p>
+            </div>
+            <div class="map-stat-pills">
+              <span class="map-count-pill pill-critical"><span id="officer-map-critical-count">0</span> Critical</span>
+              <span class="map-count-pill pill-progress"><span id="officer-map-progress-count">0</span> In Progress</span>
+              <span class="map-count-pill pill-resolved"><span id="officer-map-resolved-count">0</span> Resolved</span>
+            </div>
+          </div>
+
+          <div class="map-legend">
+            <span class="legend-item"><span class="legend-dot dot-red"></span> Critical / Flood Risk</span>
+            <span class="legend-item"><span class="legend-dot dot-yellow"></span> In Progress</span>
+            <span class="legend-item"><span class="legend-dot dot-green"></span> Resolved</span>
+            <span class="legend-item"><span class="legend-dot dot-blue"></span> Low / Medium Open</span>
+          </div>
+
+          <div id="officer-leaflet-map" class="leaflet-map-container"></div>
+
+          <div class="no-gps-panel">
+            <h3>Complaints Without GPS Coordinates (Location Unavailable)</h3>
+            <div id="officer-no-gps-list" class="no-gps-list"></div>
+          </div>
+        </div>
+
+        <!-- B. Filter Bar -->
+        <div class="card filter-bar">
+          <div class="filter-controls">
+            <div class="filter-group">
+              <label for="filter-ward" class="filter-label">Filter by Ward</label>
+              <select id="filter-ward" class="form-control">
+                <option value="all">All Wards</option>
+              </select>
+            </div>
+
+            <div class="filter-group">
+              <label for="filter-severity" class="filter-label">Filter by Severity</label>
+              <select id="filter-severity" class="form-control">
+                <option value="all">All Severities</option>
+                <option value="Critical">Critical</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </div>
+
+            <div class="filter-group">
+              <label for="filter-status" class="filter-label">Filter by Status</label>
+              <select id="filter-status" class="form-control">
+                <option value="all">All Statuses</option>
+                <option value="Submitted">Submitted</option>
+                <option value="Verified">Verified</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </div>
+
+            <div class="filter-actions">
+              <button type="button" id="reset-filters-btn" class="btn btn-ghost">
+                View All Reports
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-summary">
+            <span id="filter-count-text">Showing 0 reports</span>
+          </div>
+        </div>
+
+        <!-- D. Report Cards Grid -->
+        <div id="reports-list" class="reports-grid" aria-live="polite"></div>
+
+        <div id="empty-reports-state" class="card empty-state hidden">
+          <h3>No matching drain reports</h3>
+          <p>Submit a complaint from the Citizen Portal, adjust your filters, or load demo data to explore the dashboard.</p>
+          <button type="button" id="empty-reset-btn" class="btn btn-primary">View All Reports</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Photo Lightbox Modal -->
+  <div id="photo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-dialog card">
+      <div class="modal-header">
+        <h3 id="modal-title">Attached Drain Photo</h3>
+        <button type="button" id="close-modal-btn" class="modal-close-btn" aria-label="Close photo preview">&times;</button>
+      </div>
+      <div class="modal-body">
+        <img id="modal-photo-img" src="" alt="Full size complaint photograph" />
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p data-i18n="footerNote">
+        Neer &ndash; Bengaluru Drainage Platform &bull; Citizen complaints persist on local server; not an official BBMP portal.
+      </p>
+    </div>
+  </footer>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="data/wards.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

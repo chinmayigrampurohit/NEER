@@ -1,0 +1,901 @@
+"use strict";
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { URL } = require("url");
+
+const ROOT_DIR = __dirname;
+const DATA_DIR = path.join(ROOT_DIR, "data");
+const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
+const COMPLAINTS_FILE = path.join(DATA_DIR, "complaints.json");
+const WARDS_FILE = path.join(DATA_DIR, "wards.json");
+const WARDS_GEOJSON_FILE = path.join(DATA_DIR, "bbmp_225_wards.geojson");
+const DEMO_SEED_STATE_FILE = path.join(DATA_DIR, ".demo_state.json");
+
+loadEnvFile(path.join(ROOT_DIR, ".env"));
+
+const PORT = Number(process.env.PORT || 3000);
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const VALID_SEVERITIES = new Set(["Low", "Medium", "Critical"]);
+const VALID_STATUSES = new Set(["Submitted", "Verified", "In Progress", "Resolved"]);
+const VALID_OFFICER_REVIEWS = new Set([
+  "Pending Review",
+  "Verified by Officer",
+  "Flagged / Unrelated Photo"
+]);
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+if (!fs.existsSync(COMPLAINTS_FILE)) {
+  fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
+  fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
+} else if (!fs.existsSync(DEMO_SEED_STATE_FILE)) {
+  try {
+    const cur = JSON.parse(fs.readFileSync(COMPLAINTS_FILE, "utf8"));
+    if (Array.isArray(cur) && cur.length === 0) {
+      fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
+    }
+    fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
+  } catch {
+    fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
+    fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
+  }
+}
+
+function loadEnvFile(envPath) {
+  if (!fs.existsSync(envPath)) return;
+  const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIndex = trimmed.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = trimmed.slice(0, eqIndex).trim();
+    let val = trimmed.slice(eqIndex + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (!process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+function getGeminiApiKey() {
+  return (process.env.GEMINI_API_KEY || "").trim();
+}
+
+// Load authoritative 225 wards metadata and polygon geometries once at startup
+let wardsPayload = { wards: [] };
+try {
+  wardsPayload = JSON.parse(fs.readFileSync(WARDS_FILE, "utf8"));
+} catch (err) {
+  console.error("Failed to load wards.json:", err.message);
+}
+
+let wardFeatures = [];
+try {
+  const geo = JSON.parse(fs.readFileSync(WARDS_GEOJSON_FILE, "utf8"));
+  wardFeatures = (geo.features || []).map((f) => ({
+    id: Number(f.properties.id),
+    nameEn: String(f.properties.name_en || "").trim(),
+    nameKa: String(f.properties.name_ka || "").trim(),
+    constituency: String(f.properties.assembly_constituency_name_en || "")
+      .replace(/^\d+-/, "")
+      .replace(/\s*\(SC\)\s*$/i, "")
+      .trim(),
+    geometry: f.geometry,
+    bbox: computeGeoBbox(f.geometry)
+  }));
+} catch (err) {
+  console.error("Failed to load bbmp_225_wards.geojson:", err.message);
+}
+
+function computeGeoBbox(geometry) {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  function walk(coords) {
+    if (typeof coords[0] === "number" && typeof coords[1] === "number") {
+      const [lng, lat] = coords;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+      return;
+    }
+    for (const c of coords) walk(c);
+  }
+  walk(geometry.coordinates);
+  return { minLat, maxLat, minLng, maxLng };
+}
+
+function pointInRing(lng, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    const intersect =
+      yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-15) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInPolygon(lng, lat, rings) {
+  if (!rings.length || !pointInRing(lng, lat, rings[0])) return false;
+  for (let i = 1; i < rings.length; i++) {
+    if (pointInRing(lng, lat, rings[i])) return false;
+  }
+  return true;
+}
+
+function findWardByCoordinates(lat, lng) {
+  for (const ward of wardFeatures) {
+    const b = ward.bbox;
+    if (lat < b.minLat || lat > b.maxLat || lng < b.minLng || lng > b.maxLng) continue;
+    const geom = ward.geometry;
+    if (geom.type === "Polygon" && pointInPolygon(lng, lat, geom.coordinates)) {
+      return ward;
+    }
+    if (geom.type === "MultiPolygon") {
+      for (const poly of geom.coordinates) {
+        if (pointInPolygon(lng, lat, poly)) return ward;
+      }
+    }
+  }
+  return null;
+}
+
+function readComplaints() {
+  try {
+    const raw = fs.readFileSync(COMPLAINTS_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeComplaints(list) {
+  const tmpFile = `${COMPLAINTS_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(list, null, 2), "utf8");
+  fs.renameSync(tmpFile, COMPLAINTS_FILE);
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizeText(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function generateTrackingId(existingList) {
+  const existing = new Set(existingList.map((c) => c.id));
+  let candidate = "";
+  do {
+    const rand = crypto.randomInt(1000, 9999);
+    candidate = `NEER-BLR-${rand}`;
+  } while (existing.has(candidate));
+  return candidate;
+}
+
+function savePhotoFromDataUrl(trackingId, photoDataUrl) {
+  if (!photoDataUrl || typeof photoDataUrl !== "string") return { photoUrl: null, photoHash: null };
+  const match = photoDataUrl.match(/^data:(image\/(png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return { photoUrl: null, photoHash: null };
+  const ext = match[2].toLowerCase() === "jpeg" ? "jpg" : match[2].toLowerCase();
+  const buffer = Buffer.from(match[3], "base64");
+  if (buffer.length > 6 * 1024 * 1024) {
+    throw new Error("Image exceeds 6MB limit.");
+  }
+  const photoHash = crypto.createHash("sha256").update(buffer).digest("hex");
+  const safeName = `${trackingId.replace(/[^A-Z0-9-]/gi, "")}.${ext}`;
+  fs.writeFileSync(path.join(UPLOADS_DIR, safeName), buffer);
+  return { photoUrl: `/uploads/${safeName}`, photoHash };
+}
+
+function computeRepeatWatch(existingList, newWardLabel, newLandmark, coords) {
+  const normLandmark = normalizeText(newLandmark);
+  const matches = existingList.filter((c) => {
+    if (
+      coords &&
+      typeof coords.lat === "number" &&
+      typeof coords.lng === "number" &&
+      c.coordinates &&
+      typeof c.coordinates.lat === "number" &&
+      typeof c.coordinates.lng === "number"
+    ) {
+      const dist = haversineMeters(coords.lat, coords.lng, c.coordinates.lat, c.coordinates.lng);
+      if (dist <= 150) return true;
+    }
+    return (
+      c.wardLabel === newWardLabel &&
+      normLandmark.length >= 5 &&
+      normalizeText(c.landmark) === normLandmark
+    );
+  });
+
+  return {
+    repeatWatchCount: matches.length + 1,
+    isRepeatLocation: matches.length > 0,
+    relatedComplaintIds: matches.map((m) => m.id)
+  };
+}
+
+async function analyzeWithGemini(imageBase64, mimeType, description, existingComplaints) {
+  const buffer = Buffer.from(imageBase64, "base64");
+  const photoHash = crypto.createHash("sha256").update(buffer).digest("hex");
+  const duplicateMatch = existingComplaints.find((c) => c.photoHash === photoHash);
+
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    return {
+      configured: false,
+      status: "Unavailable",
+      label: "Gemini AI Unavailable – Manual Verification Required",
+      reason:
+        "Gemini Vision API key is not configured on the backend server. Your photo can still be submitted and will be manually verified by a BBMP officer.",
+      duplicateImageMatch: duplicateMatch ? duplicateMatch.id : null,
+      photoHash
+    };
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    GEMINI_MODEL
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const systemPrompt = [
+    "You are an image verification assistant for NEER, a Bengaluru stormwater drainage reporting platform.",
+    "Inspect the uploaded photograph carefully and decide whether it shows a real outdoor drainage/waterlogging issue.",
+    "Check specifically for: (1) blocked drainage system or storm drain grate, (2) accumulated stagnant water, (3) garbage or debris blocking a drain, (4) overflowing drainage or flood risk.",
+    "Also check if the photo is a screenshot, meme, indoor photo, blank image, AI-generated/tampered artifact, or unrelated scene.",
+    "Return ONLY valid JSON matching this schema:",
+    '{"classification":"Genuine|Suspicious|Not Relevant","confidence":0.0,"detectedIssues":["..."],"reason":"One concise factual sentence explaining what is visible in the photo."}',
+    "Rules:",
+    '- Use "Genuine" if the photo clearly shows a drain, gutter, stormwater grate, stagnant waterlogging, or drain debris.',
+    '- Use "Suspicious" if the image is blurry, ambiguous, possibly a screenshot/re-photo of a screen, or uncertain.',
+    '- Use "Not Relevant" if the image clearly does not show any drainage, waterlogging, or street water issue.'
+  ].join("\n");
+
+  const body = {
+    contents: [
+      {
+        parts: [
+          {
+            text: `${systemPrompt}\n\nCitizen description context: ${
+              description ? description.slice(0, 300) : "(none provided)"
+            }`
+          },
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: imageBase64
+            }
+          }
+        ]
+      }
+    ],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: "application/json"
+    }
+  };
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      console.error("Gemini API error:", response.status, errText.slice(0, 300));
+      return {
+        configured: true,
+        status: "Error",
+        label: "Manual Verification Fallback",
+        reason: `Gemini Vision returned HTTP ${response.status}. Photo queued for manual BBMP officer review.`,
+        duplicateImageMatch: duplicateMatch ? duplicateMatch.id : null,
+        photoHash
+      };
+    }
+
+    const data = await response.json();
+    const rawText =
+      data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
+    const cleanedJson = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+    const parsed = JSON.parse(cleanedJson);
+
+    let classification = parsed.classification;
+    if (!["Genuine", "Suspicious", "Not Relevant"].includes(classification)) {
+      classification = "Suspicious";
+    }
+
+    let reason = String(parsed.reason || "").trim() || "Visual check completed.";
+    if (duplicateMatch && classification === "Genuine") {
+      classification = "Suspicious";
+      reason = `Exact photograph matches earlier complaint ${duplicateMatch.id}. Marked for manual officer review. (${reason})`;
+    } else if (duplicateMatch) {
+      reason = `Matches earlier photo on ${duplicateMatch.id}. ${reason}`;
+    }
+
+    const labels = {
+      Genuine: "Genuine – Relevant drainage photograph.",
+      Suspicious: "Suspicious – Requires manual verification.",
+      "Not Relevant": "Not Relevant – Does not appear to show a drainage issue."
+    };
+
+    return {
+      configured: true,
+      status: classification,
+      label: labels[classification],
+      confidence: typeof parsed.confidence === "number" ? parsed.confidence : null,
+      detectedIssues: Array.isArray(parsed.detectedIssues) ? parsed.detectedIssues.slice(0, 5) : [],
+      reason,
+      duplicateImageMatch: duplicateMatch ? duplicateMatch.id : null,
+      photoHash,
+      analyzedAt: Date.now()
+    };
+  } catch (err) {
+    console.error("Gemini verification failed:", err.message);
+    return {
+      configured: true,
+      status: "Error",
+      label: "Manual Verification Fallback",
+      reason: "Could not reach Gemini Vision service. Photo queued for manual BBMP officer review.",
+      duplicateImageMatch: duplicateMatch ? duplicateMatch.id : null,
+      photoHash
+    };
+  }
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 8 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error("Request payload too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error("Invalid JSON body."));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml"
+};
+
+function serveStaticFile(res, filePath) {
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    sendJson(res, 404, { error: "Not found" });
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+    "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=300"
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function buildDemoRecords() {
+  const now = Date.now();
+  return [
+    {
+      id: "NEER-DEMO-101",
+      wardId: 179,
+      wardName: "Madivala",
+      wardLabel: "Ward 179 – Madivala",
+      landmark: "Silk Board Junction",
+      severity: "Critical",
+      description:
+        "[DEMO DATA] Heavy silt and plastic buildup blocking main storm drain near flyover ramp.",
+      status: "Submitted",
+      officerVerification: "Pending Review",
+      officerNote: "",
+      coordinates: { lat: 12.9177, lng: 77.6238, accuracy: 25 },
+      detectedAddress: "Silk Board Junction, Outer Ring Road, Bengaluru",
+      photoUrl: null,
+      photoHash: null,
+      aiVerification: null,
+      repeatWatchCount: 1,
+      isRepeatLocation: false,
+      relatedComplaintIds: [],
+      isDemo: true,
+      createdAt: now - 12 * 60 * 1000,
+      history: [
+        {
+          status: "Submitted",
+          timestamp: now - 12 * 60 * 1000,
+          note: "Demo incident logged for Silk Board Junction."
+        }
+      ]
+    },
+    {
+      id: "NEER-DEMO-102",
+      wardId: 63,
+      wardName: "Hebbala",
+      wardLabel: "Ward 63 – Hebbala",
+      landmark: "Hebbal Flyover Service Road",
+      severity: "Critical",
+      description:
+        "[DEMO DATA] Water pooling across left lane due to clogged shoulder grate.",
+      status: "In Progress",
+      officerVerification: "Verified by Officer",
+      officerNote: "Drainage jetting crew dispatched to Hebbal ramp.",
+      coordinates: { lat: 13.0358, lng: 77.597, accuracy: 20 },
+      detectedAddress: "Hebbal Flyover Service Road, Bengaluru",
+      photoUrl: null,
+      photoHash: null,
+      aiVerification: null,
+      repeatWatchCount: 1,
+      isRepeatLocation: false,
+      relatedComplaintIds: [],
+      isDemo: true,
+      createdAt: now - 35 * 60 * 1000,
+      history: [
+        { status: "Submitted", timestamp: now - 35 * 60 * 1000, note: "Demo incident logged." },
+        {
+          status: "Verified",
+          timestamp: now - 28 * 60 * 1000,
+          note: "Verified by BBMP Officer."
+        },
+        {
+          status: "In Progress",
+          timestamp: now - 20 * 60 * 1000,
+          note: "Drainage jetting crew dispatched to Hebbal ramp."
+        }
+      ]
+    },
+    {
+      id: "NEER-DEMO-103",
+      wardId: 113,
+      wardName: "Hoysala Nagar",
+      wardLabel: "Ward 113 – Hoysala Nagar",
+      landmark: "100 Feet Road, Indiranagar",
+      severity: "Medium",
+      description: "[DEMO DATA] Dry leaves and construction debris covering drain inlet.",
+      status: "Verified",
+      officerVerification: "Verified by Officer",
+      officerNote: "Scheduled for ward sweeper clearance.",
+      coordinates: { lat: 12.9784, lng: 77.6408, accuracy: 30 },
+      detectedAddress: "100 Feet Road, Indiranagar, Bengaluru",
+      photoUrl: null,
+      photoHash: null,
+      aiVerification: null,
+      repeatWatchCount: 1,
+      isRepeatLocation: false,
+      relatedComplaintIds: [],
+      isDemo: true,
+      createdAt: now - 60 * 60 * 1000,
+      history: [
+        { status: "Submitted", timestamp: now - 60 * 60 * 1000, note: "Demo incident logged." },
+        {
+          status: "Verified",
+          timestamp: now - 45 * 60 * 1000,
+          note: "Verified by BBMP Officer."
+        }
+      ]
+    },
+    {
+      id: "NEER-DEMO-104",
+      wardId: 174,
+      wardName: "Koramangala",
+      wardLabel: "Ward 174 – Koramangala",
+      landmark: "80 Feet Road, Koramangala 4th Block",
+      severity: "Low",
+      description: "[DEMO DATA] Minor blockage cleared by ward maintenance team.",
+      status: "Resolved",
+      officerVerification: "Verified by Officer",
+      officerNote: "Silt cleared and stormwater flow restored.",
+      coordinates: { lat: 12.9352, lng: 77.6245, accuracy: 18 },
+      detectedAddress: "80 Feet Road, Koramangala 4th Block, Bengaluru",
+      photoUrl: null,
+      photoHash: null,
+      aiVerification: null,
+      repeatWatchCount: 1,
+      isRepeatLocation: false,
+      relatedComplaintIds: [],
+      isDemo: true,
+      createdAt: now - 180 * 60 * 1000,
+      history: [
+        { status: "Submitted", timestamp: now - 180 * 60 * 1000, note: "Demo incident logged." },
+        {
+          status: "Verified",
+          timestamp: now - 150 * 60 * 1000,
+          note: "Verified by BBMP Officer."
+        },
+        {
+          status: "In Progress",
+          timestamp: now - 110 * 60 * 1000,
+          note: "Maintenance crew on site."
+        },
+        {
+          status: "Resolved",
+          timestamp: now - 65 * 60 * 1000,
+          note: "Silt cleared and stormwater flow restored."
+        }
+      ]
+    }
+  ];
+}
+
+const server = http.createServer(async (req, res) => {
+  const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const pathname = reqUrl.pathname;
+
+  try {
+    // API Routes
+    if (pathname === "/api/health" && req.method === "GET") {
+      const complaints = readComplaints();
+      return sendJson(res, 200, {
+        ok: true,
+        geminiConfigured: Boolean(getGeminiApiKey()),
+        wardCount: wardsPayload.wards.length,
+        complaintCount: complaints.length
+      });
+    }
+
+    if (pathname === "/api/wards" && req.method === "GET") {
+      return sendJson(res, 200, wardsPayload);
+    }
+
+    if (pathname === "/api/reverse-geocode" && req.method === "GET") {
+      const lat = Number(reqUrl.searchParams.get("lat"));
+      const lng = Number(reqUrl.searchParams.get("lng"));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return sendJson(res, 400, { error: "Invalid latitude or longitude." });
+      }
+
+      const matchedWard = findWardByCoordinates(lat, lng);
+      let addressText = "";
+      let landmarkSuggestion = "";
+      let reverseStatus = "ok";
+
+      try {
+        const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+          lat
+        )}&lon=${encodeURIComponent(lng)}&addressdetails=1`;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const nomRes = await fetch(nomUrl, {
+          headers: {
+            "User-Agent": "NeerBengaluruCivicTech/1.0 (hackathon-prototype)",
+            "Accept-Language": "en"
+          },
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+
+        if (nomRes.ok) {
+          const nom = await nomRes.json();
+          addressText = nom.display_name || "";
+          const addr = nom.address || {};
+          const parts = [
+            addr.amenity || addr.building || addr.shop || "",
+            addr.road || addr.residential || addr.pedestrian || "",
+            addr.suburb || addr.neighbourhood || addr.city_district || ""
+          ].filter(Boolean);
+          landmarkSuggestion = parts.join(", ") || addressText.split(",").slice(0, 2).join(", ");
+        } else {
+          reverseStatus = "unavailable";
+        }
+      } catch {
+        reverseStatus = "unavailable";
+      }
+
+      return sendJson(res, 200, {
+        lat,
+        lng,
+        ward: matchedWard
+          ? {
+              id: matchedWard.id,
+              nameEn: matchedWard.nameEn,
+              nameKa: matchedWard.nameKa,
+              constituency: matchedWard.constituency,
+              label: `Ward ${matchedWard.id} – ${matchedWard.nameEn}`
+            }
+          : null,
+        addressText,
+        landmarkSuggestion,
+        reverseStatus
+      });
+    }
+
+    if (pathname === "/api/verify-photo" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const { imageBase64, mimeType, description } = body || {};
+      if (!imageBase64 || typeof imageBase64 !== "string" || !mimeType) {
+        return sendJson(res, 400, { error: "Missing imageBase64 or mimeType." });
+      }
+      const existing = readComplaints();
+      const result = await analyzeWithGemini(imageBase64, mimeType, description, existing);
+      return sendJson(res, 200, result);
+    }
+
+    if (pathname === "/api/complaints" && req.method === "GET") {
+      const complaints = readComplaints().sort((a, b) => b.createdAt - a.createdAt);
+      return sendJson(res, 200, { complaints });
+    }
+
+    if (pathname.startsWith("/api/complaints/") && req.method === "GET") {
+      const id = decodeURIComponent(pathname.slice("/api/complaints/".length)).trim().toUpperCase();
+      const complaints = readComplaints();
+      const found = complaints.find((c) => c.id.toUpperCase() === id);
+      if (!found) {
+        return sendJson(res, 404, { error: "Complaint not found." });
+      }
+      return sendJson(res, 200, { complaint: found });
+    }
+
+    if (pathname === "/api/complaints" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const wardId = body.wardId ? Number(body.wardId) : null;
+      const wardLabel = String(body.wardLabel || "").trim();
+      const wardName = String(body.wardName || "").trim();
+      const landmark = String(body.landmark || "").trim();
+      const severity = String(body.severity || "").trim();
+      const description = String(body.description || "").trim();
+      const detectedAddress = String(body.detectedAddress || "").trim();
+
+      if (!wardLabel || !landmark || !VALID_SEVERITIES.has(severity) || !description) {
+        return sendJson(res, 400, {
+          error: "Ward, landmark, valid severity, and description are required."
+        });
+      }
+
+      let coordinates = null;
+      if (
+        body.coordinates &&
+        typeof body.coordinates.lat === "number" &&
+        typeof body.coordinates.lng === "number" &&
+        Number.isFinite(body.coordinates.lat) &&
+        Number.isFinite(body.coordinates.lng)
+      ) {
+        coordinates = {
+          lat: Number(body.coordinates.lat.toFixed(6)),
+          lng: Number(body.coordinates.lng.toFixed(6)),
+          accuracy:
+            typeof body.coordinates.accuracy === "number"
+              ? Math.round(body.coordinates.accuracy)
+              : null
+        };
+      }
+
+      const complaints = readComplaints();
+      const trackingId = generateTrackingId(complaints);
+
+      let photoUrl = null;
+      let photoHash = null;
+      if (body.photoDataUrl) {
+        const savedPhoto = savePhotoFromDataUrl(trackingId, body.photoDataUrl);
+        photoUrl = savedPhoto.photoUrl;
+        photoHash = savedPhoto.photoHash;
+      }
+
+      const aiVerification =
+        body.aiVerification && typeof body.aiVerification === "object" ? body.aiVerification : null;
+
+      let officerVerification = "Pending Review";
+      if (
+        aiVerification &&
+        (aiVerification.status === "Suspicious" || aiVerification.status === "Not Relevant")
+      ) {
+        officerVerification = "Pending Review";
+      }
+
+      const repeatInfo = computeRepeatWatch(complaints, wardLabel, landmark, coordinates);
+      const now = Date.now();
+
+      const newComplaint = {
+        id: trackingId,
+        wardId,
+        wardName,
+        wardLabel,
+        landmark,
+        severity,
+        description,
+        status: "Submitted",
+        officerVerification,
+        officerNote: "",
+        coordinates,
+        detectedAddress,
+        photoUrl,
+        photoHash,
+        aiVerification,
+        repeatWatchCount: repeatInfo.repeatWatchCount,
+        isRepeatLocation: repeatInfo.isRepeatLocation,
+        relatedComplaintIds: repeatInfo.relatedComplaintIds,
+        isDemo: false,
+        createdAt: now,
+        history: [
+          {
+            status: "Submitted",
+            timestamp: now,
+            note: repeatInfo.isRepeatLocation
+              ? `Submitted via Citizen Portal (RepeatWatch alert: ${repeatInfo.repeatWatchCount} reports near this spot).`
+              : "Submitted via Citizen Portal."
+          }
+        ]
+      };
+
+      const updated = [newComplaint, ...complaints];
+      writeComplaints(updated);
+      return sendJson(res, 201, { complaint: newComplaint });
+    }
+
+    if (pathname.startsWith("/api/complaints/") && req.method === "PATCH") {
+      const id = decodeURIComponent(pathname.slice("/api/complaints/".length)).trim().toUpperCase();
+      const body = await readJsonBody(req);
+      const complaints = readComplaints();
+      const target = complaints.find((c) => c.id.toUpperCase() === id);
+      if (!target) {
+        return sendJson(res, 404, { error: "Complaint not found." });
+      }
+
+      const now = Date.now();
+      const historyNotes = [];
+
+      if (body.status && VALID_STATUSES.has(body.status) && body.status !== target.status) {
+        target.status = body.status;
+        if (body.status === "Verified" && target.officerVerification === "Pending Review") {
+          target.officerVerification = "Verified by Officer";
+        }
+        historyNotes.push({
+          status: body.status,
+          timestamp: now,
+          note:
+            String(body.officerNote || "").trim() ||
+            `Status updated to ${body.status} by BBMP Officer.`
+        });
+      }
+
+      if (
+        body.officerVerification &&
+        VALID_OFFICER_REVIEWS.has(body.officerVerification) &&
+        body.officerVerification !== target.officerVerification
+      ) {
+        target.officerVerification = body.officerVerification;
+        if (body.officerVerification === "Verified by Officer" && target.status === "Submitted") {
+          target.status = "Verified";
+          historyNotes.push({
+            status: "Verified",
+            timestamp: now,
+            note: "Photograph & report manually verified by BBMP Officer."
+          });
+        } else {
+          historyNotes.push({
+            status: target.status,
+            timestamp: now,
+            note: `Officer photo review marked: ${body.officerVerification}.`
+          });
+        }
+      }
+
+      if (typeof body.officerNote === "string") {
+        target.officerNote = body.officerNote.trim().slice(0, 400);
+      }
+
+      if (historyNotes.length > 0) {
+        target.history = Array.isArray(target.history) ? target.history : [];
+        target.history.push(...historyNotes);
+      }
+
+      writeComplaints(complaints);
+      return sendJson(res, 200, { complaint: target });
+    }
+
+    if (pathname === "/api/demo/seed" && req.method === "POST") {
+      const existing = readComplaints();
+      const existingIds = new Set(existing.map((c) => c.id));
+      const demos = buildDemoRecords().filter((d) => !existingIds.has(d.id));
+      const updated = [...existing, ...demos];
+      writeComplaints(updated);
+      return sendJson(res, 200, { added: demos.length, complaints: updated });
+    }
+
+    if (pathname === "/api/demo/clear" && req.method === "DELETE") {
+      const existing = readComplaints();
+      const kept = existing.filter((c) => !c.isDemo);
+      writeComplaints(kept);
+      return sendJson(res, 200, { complaints: kept });
+    }
+
+    // Serve uploaded images safely
+    if (pathname.startsWith("/uploads/") && req.method === "GET") {
+      const safeFile = path.basename(pathname);
+      return serveStaticFile(res, path.join(UPLOADS_DIR, safeFile));
+    }
+
+    // Serve Leaflet vendor files safely
+    if (pathname.startsWith("/vendor/leaflet/") && req.method === "GET") {
+      const rel = pathname.slice("/vendor/leaflet/".length);
+      if (!rel.includes("..")) {
+        return serveStaticFile(res, path.join(ROOT_DIR, "vendor", "leaflet", rel));
+      }
+    }
+
+    // Serve only allowed public static assets
+    const PUBLIC_FILES = new Set([
+      "/",
+      "/index.html",
+      "/styles.css",
+      "/app.js",
+      "/i18n.js",
+      "/data/wards.js"
+    ]);
+    if (req.method === "GET" && PUBLIC_FILES.has(pathname)) {
+      const target = pathname === "/" ? "index.html" : pathname.slice(1);
+      return serveStaticFile(res, path.join(ROOT_DIR, target));
+    }
+
+    sendJson(res, 404, { error: "Endpoint not found." });
+  } catch (err) {
+    console.error("Server error:", err);
+    sendJson(res, 500, { error: err.message || "Internal server error" });
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Neer Bengaluru server running at http://localhost:${PORT}`);
+    console.log(
+      `Gemini Vision integration: ${
+        getGeminiApiKey() ? "CONFIGURED" : "NOT CONFIGURED (manual review fallback active)"
+      }`
+    );
+  });
+}
+
+module.exports = { server, findWardByCoordinates };

@@ -1,0 +1,164 @@
+[
+  {
+    "id": "NEER-DEMO-101",
+    "wardId": 179,
+    "wardName": "Madivala",
+    "wardLabel": "Ward 179 – Madivala",
+    "landmark": "Silk Board Junction",
+    "severity": "Critical",
+    "description": "[DEMO DATA] Heavy silt and plastic buildup blocking main storm drain near flyover ramp.",
+    "status": "Submitted",
+    "officerVerification": "Pending Review",
+    "officerNote": "",
+    "coordinates": {
+      "lat": 12.9177,
+      "lng": 77.6238,
+      "accuracy": 25
+    },
+    "detectedAddress": "Silk Board Junction, Outer Ring Road, Bengaluru",
+    "photoUrl": null,
+    "photoHash": null,
+    "aiVerification": null,
+    "repeatWatchCount": 1,
+    "isRepeatLocation": false,
+    "relatedComplaintIds": [],
+    "isDemo": true,
+    "createdAt": 1797054846901,
+    "history": [
+      {
+        "status": "Submitted",
+        "timestamp": 1797054846901,
+        "note": "Demo incident logged for Silk Board Junction."
+      }
+    ]
+  },
+  {
+    "id": "NEER-DEMO-102",
+    "wardId": 63,
+    "wardName": "Hebbala",
+    "wardLabel": "Ward 63 – Hebbala",
+    "landmark": "Hebbal Flyover Service Road",
+    "severity": "Critical",
+    "description": "[DEMO DATA] Water pooling across left lane due to clogged shoulder grate.",
+    "status": "In Progress",
+    "officerVerification": "Verified by Officer",
+    "officerNote": "Drainage jetting crew dispatched to Hebbal ramp.",
+    "coordinates": {
+      "lat": 13.0358,
+      "lng": 77.597,
+      "accuracy": 20
+    },
+    "detectedAddress": "Hebbal Flyover Service Road, Bengaluru",
+    "photoUrl": null,
+    "photoHash": null,
+    "aiVerification": null,
+    "repeatWatchCount": 1,
+    "isRepeatLocation": false,
+    "relatedComplaintIds": [],
+    "isDemo": true,
+    "createdAt": 1797053466901,
+    "history": [
+      {
+        "status": "Submitted",
+        "timestamp": 1797053466901,
+        "note": "Demo incident logged."
+      },
+      {
+        "status": "Verified",
+        "timestamp": 1797053886901,
+        "note": "Verified by BBMP Officer."
+      },
+      {
+        "status": "In Progress",
+        "timestamp": 1797054366901,
+        "note": "Drainage jetting crew dispatched to Hebbal ramp."
+      }
+    ]
+  },
+  {
+    "id": "NEER-DEMO-103",
+    "wardId": 113,
+    "wardName": "Hoysala Nagar",
+    "wardLabel": "Ward 113 – Hoysala Nagar",
+    "landmark": "100 Feet Road, Indiranagar",
+    "severity": "Medium",
+    "description": "[DEMO DATA] Dry leaves and construction debris covering drain inlet.",
+    "status": "Verified",
+    "officerVerification": "Verified by Officer",
+    "officerNote": "Scheduled for ward sweeper clearance.",
+    "coordinates": {
+      "lat": 12.9784,
+      "lng": 77.6408,
+      "accuracy": 30
+    },
+    "detectedAddress": "100 Feet Road, Indiranagar, Bengaluru",
+    "photoUrl": null,
+    "photoHash": null,
+    "aiVerification": null,
+    "repeatWatchCount": 1,
+    "isRepeatLocation": false,
+    "relatedComplaintIds": [],
+    "isDemo": true,
+    "createdAt": 1797051966901,
+    "history": [
+      {
+        "status": "Submitted",
+        "timestamp": 1797051966901,
+        "note": "Demo incident logged."
+      },
+      {
+        "status": "Verified",
+        "timestamp": 1797052866901,
+        "note": "Verified by BBMP Officer."
+      }
+    ]
+  },
+  {
+    "id": "NEER-DEMO-104",
+    "wardId": 174,
+    "wardName": "Koramangala",
+    "wardLabel": "Ward 174 – Koramangala",
+    "landmark": "80 Feet Road, Koramangala 4th Block",
+    "severity": "Low",
+    "description": "[DEMO DATA] Minor blockage cleared by ward maintenance team.",
+    "status": "Resolved",
+    "officerVerification": "Verified by Officer",
+    "officerNote": "Silt cleared and stormwater flow restored.",
+    "coordinates": {
+      "lat": 12.9352,
+      "lng": 77.6245,
+      "accuracy": 18
+    },
+    "detectedAddress": "80 Feet Road, Koramangala 4th Block, Bengaluru",
+    "photoUrl": null,
+    "photoHash": null,
+    "aiVerification": null,
+    "repeatWatchCount": 1,
+    "isRepeatLocation": false,
+    "relatedComplaintIds": [],
+    "isDemo": true,
+    "createdAt": 1797044766901,
+    "history": [
+      {
+        "status": "Submitted",
+        "timestamp": 1797044766901,
+        "note": "Demo incident logged."
+      },
+      {
+        "status": "Verified",
+        "timestamp": 1797046566901,
+        "note": "Verified by BBMP Officer."
+      },
+      {
+        "status": "In Progress",
+        "timestamp": 1797048966901,
+        "note": "Maintenance crew on site."
+      },
+      {
+        "status": "Resolved",
+        "timestamp": 1797051666901,
+        "note": "Silt cleared and stormwater flow restored."
+      }
+    ]
+  }
+]
