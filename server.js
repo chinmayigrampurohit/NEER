@@ -18,6 +18,8 @@ loadEnvFile(path.join(ROOT_DIR, ".env"));
 
 const PORT = Number(process.env.PORT || 3000);
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
 const VALID_SEVERITIES = new Set(["Low", "Medium", "Critical"]);
 const VALID_STATUSES = new Set(["Submitted", "Verified", "In Progress", "Resolved"]);
 const VALID_OFFICER_REVIEWS = new Set([
@@ -155,21 +157,70 @@ function findWardByCoordinates(lat, lng) {
   return null;
 }
 
-function readComplaints() {
-  try {
-    const raw = fs.readFileSync(COMPLAINTS_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+
+async function readComplaints() {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+    throw new Error("Supabase configuration is missing.");
+  }
+
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/complaints?select=id,complaint`, {
+    headers: {
+      apikey: SUPABASE_SECRET_KEY,
+      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`Supabase read failed: ${response.status} ${await response.text()}`);
+  }
+
+  const rows = await response.json();
+  return rows.map((row) => row.complaint);
+}
+
+async function writeComplaints(list) {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+    throw new Error("Supabase configuration is missing.");
+  }
+
+  // Replace the stored complaint list with the updated list.
+  const deleteResponse = await fetch(
+    `${SUPABASE_URL}/rest/v1/complaints?id=not.is.null`,
+    {
+      method: "DELETE",
+      headers: {
+        apikey: SUPABASE_SECRET_KEY,
+        Authorization: `Bearer ${SUPABASE_SECRET_KEY}`
+      }
+    }
+  );
+
+  if (!deleteResponse.ok) {
+    throw new Error(`Supabase delete failed: ${deleteResponse.status} ${await deleteResponse.text()}`);
+  }
+
+  if (list.length === 0) return;
+
+  const insertResponse = await fetch(`${SUPABASE_URL}/rest/v1/complaints`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_SECRET_KEY,
+      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(
+      list.map((complaint) => ({
+        id: complaint.id,
+        complaint
+      }))
+    )
+  });
+
+  if (!insertResponse.ok) {
+    throw new Error(`Supabase write failed: ${insertResponse.status} ${await insertResponse.text()}`);
   }
 }
 
-function writeComplaints(list) {
-  const tmpFile = `${COMPLAINTS_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(list, null, 2), "utf8");
-  fs.renameSync(tmpFile, COMPLAINTS_FILE);
-}
 
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -681,7 +732,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // API Routes
     if (pathname === "/api/health" && req.method === "GET") {
-      const complaints = readComplaints();
+      const complaints = await readComplaints();
       return sendJson(res, 200, {
         ok: true,
         geminiConfigured: Boolean(getGeminiApiKey()),
@@ -762,7 +813,7 @@ const server = http.createServer(async (req, res) => {
       if (!imageBase64 || typeof imageBase64 !== "string" || !mimeType) {
         return sendJson(res, 400, { error: "Missing imageBase64 or mimeType." });
       }
-      const existing = readComplaints();
+      const existing = await readComplaints();
       const result = await analyzeWithGemini(imageBase64, mimeType, description, existing);
       return sendJson(res, 200, result);
     }
@@ -774,7 +825,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith("/api/complaints/") && req.method === "GET") {
       const id = decodeURIComponent(pathname.slice("/api/complaints/".length)).trim().toUpperCase();
-      const complaints = readComplaints();
+      const complaints = await readComplaints();
       const found = complaints.find((c) => c.id.toUpperCase() === id);
       if (!found) {
         return sendJson(res, 404, { error: "Complaint not found." });
@@ -818,13 +869,13 @@ const server = http.createServer(async (req, res) => {
         };
       }
 
-      const complaints = readComplaints();
+      const complaints = await readComplaints();
       const trackingId = generateTrackingId(complaints);
 
       let photoUrl = null;
       let photoHash = null;
       if (body.photoDataUrl) {
-        const savedPhoto = savePhotoFromDataUrl(trackingId, body.photoDataUrl);
+        const savedPhoto = await savePhotoFromDataUrl(trackingId, body.photoDataUrl);
         photoUrl = savedPhoto.photoUrl;
         photoHash = savedPhoto.photoHash;
       }
@@ -883,14 +934,14 @@ const server = http.createServer(async (req, res) => {
       };
 
       const updated = [newComplaint, ...complaints];
-      writeComplaints(updated);
+      await await writeComplaints(updated);
       return sendJson(res, 201, { complaint: newComplaint });
     }
 
     if (pathname.startsWith("/api/complaints/") && req.method === "PATCH") {
       const id = decodeURIComponent(pathname.slice("/api/complaints/".length)).trim().toUpperCase();
       const body = await readJsonBody(req);
-      const complaints = readComplaints();
+      const complaints = await readComplaints();
       const target = complaints.find((c) => c.id.toUpperCase() === id);
       if (!target) {
         return sendJson(res, 404, { error: "Complaint not found." });
@@ -900,7 +951,7 @@ const server = http.createServer(async (req, res) => {
       const historyNotes = [];
 
       if (body.resolutionPhotoDataUrl) {
-        const savedResPhoto = savePhotoFromDataUrl(
+        const savedResPhoto = await savePhotoFromDataUrl(
           target.id,
           body.resolutionPhotoDataUrl,
           "-resolved"
@@ -995,16 +1046,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/demo/seed" && req.method === "POST") {
-      const existing = readComplaints();
+      const existing = await readComplaints();
       const existingIds = new Set(existing.map((c) => c.id));
       const demos = buildDemoRecords().filter((d) => !existingIds.has(d.id));
       const updated = [...existing, ...demos];
-      writeComplaints(updated);
+      await await writeComplaints(updated);
       return sendJson(res, 200, { added: demos.length, complaints: updated });
     }
 
     if (pathname === "/api/demo/clear" && req.method === "DELETE") {
-      const existing = readComplaints();
+      const existing = await readComplaints();
       const kept = existing.filter((c) => !c.isDemo);
       writeComplaints(kept);
       return sendJson(res, 200, { complaints: kept });
