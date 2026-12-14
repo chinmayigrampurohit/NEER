@@ -28,21 +28,25 @@ const VALID_OFFICER_REVIEWS = new Set([
   "Flagged / Unrelated Photo"
 ]);
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-if (!fs.existsSync(COMPLAINTS_FILE)) {
-  fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
-  fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
-} else if (!fs.existsSync(DEMO_SEED_STATE_FILE)) {
-  try {
-    const cur = JSON.parse(fs.readFileSync(COMPLAINTS_FILE, "utf8"));
-    if (Array.isArray(cur) && cur.length === 0) {
-      fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
-    }
-    fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
-  } catch {
+// Vercel Functions have a read-only project filesystem. Local folder setup is
+// retained only for development; deployed complaints and photos use Supabase.
+if (!process.env.VERCEL) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  if (!fs.existsSync(COMPLAINTS_FILE)) {
     fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
     fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
+  } else if (!fs.existsSync(DEMO_SEED_STATE_FILE)) {
+    try {
+      const cur = JSON.parse(fs.readFileSync(COMPLAINTS_FILE, "utf8"));
+      if (Array.isArray(cur) && cur.length === 0) {
+        fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
+      }
+      fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
+    } catch {
+      fs.writeFileSync(COMPLAINTS_FILE, JSON.stringify(buildDemoRecords(), null, 2), "utf8");
+      fs.writeFileSync(DEMO_SEED_STATE_FILE, JSON.stringify({ demoInitialized: true }), "utf8");
+    }
   }
 }
 
