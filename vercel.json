@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/index.js": {
-      "includeFiles": "{index.html,styles.css,app.js,i18n.js,data/**,vendor/**}"
+      "includeFiles": "{index.html,styles.css,neer-client.js,i18n.js,data/**,vendor/**}"
     }
   },
   "rewrites": [
