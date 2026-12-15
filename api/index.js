@@ -5,5 +5,6 @@
 const { server } = require("../neer-server");
 
 module.exports = function handler(req, res) {
+  console.log("VERCEL REQUEST URL:", req.url);
   server.emit("request", req, res);
 };
