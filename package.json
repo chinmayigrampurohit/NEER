@@ -2,8 +2,8 @@
   "name": "neer-bengaluru",
   "version": "1.0.0",
   "description": "NEER – Bengaluru Urban Drainage Incident Reporting, Gemini Verification, Tracking & Monitoring Platform",
-  "main": "server.js",
+  "main": "neer-server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node neer-server.js"
   }
 }

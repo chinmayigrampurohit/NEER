@@ -2,7 +2,7 @@
 
 // Vercel serverless adapter for NEER's existing Node HTTP server.
 // The same server continues to run locally with: npm start
-const { server } = require("../server");
+const { server } = require("../neer-server");
 
 module.exports = function handler(req, res) {
   server.emit("request", req, res);
