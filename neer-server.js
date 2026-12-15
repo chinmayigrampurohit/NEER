@@ -1185,13 +1185,18 @@ const server = http.createServer(async (req, res) => {
 
     // Serve only allowed public static assets
     const PUBLIC_FILES = new Set([
-      "/",
-      "/index.html",
-      "/styles.css",
-      "/app.js",
-      "/i18n.js",
-      "/data/wards.js"
-    ]);
+  "/",
+  "/index.html",
+  "/styles.css",
+  "/neer-client.js",
+  "/i18n.js",
+  "/data/wards.js",
+  "/vendor/leaflet.css",
+  "/vendor/leaflet.js",
+  "/vendor/images/marker-icon.png",
+  "/vendor/images/marker-icon-2x.png",
+  "/vendor/images/marker-shadow.png"
+]);
     if (req.method === "GET" && PUBLIC_FILES.has(pathname)) {
       const target = pathname === "/" ? "index.html" : pathname.slice(1);
       return serveStaticFile(res, path.join(ROOT_DIR, target));
