@@ -1176,13 +1176,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Serve Leaflet vendor files safely
-    if (pathname.startsWith("/vendor/leaflet/") && req.method === "GET") {
-      const rel = pathname.slice("/vendor/leaflet/".length);
-      if (!rel.includes("..")) {
-        return serveStaticFile(res, path.join(ROOT_DIR, "vendor", "leaflet", rel));
-      }
-    }
-
+  if (pathname.startsWith("/vendor/") && req.method === "GET") {
+  const rel = pathname.slice("/vendor/".length);
+  if (rel && !rel.includes("..")) {
+    return serveStaticFile(res, path.join(ROOT_DIR, "vendor", rel));
+  }
+}
     // Serve only allowed public static assets
     const PUBLIC_FILES = new Set([
   "/",
